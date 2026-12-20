@@ -26,7 +26,7 @@ along with this program; see the file LICENSE. If not, see
 #include "monocypher-ed25519.h"
 
 #define UPDATE_MAX        (8u * 1024u * 1024u)
-#define UPDATE_STATE      "/data/BetterLAN-update.state"
+#define UPDATE_STATE      BL_DATA_DIR "/update.state"
 #define UPDATE_RETRY_SECS 600
 #define UPDATE_START_SECS 30
 

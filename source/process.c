@@ -295,3 +295,54 @@ void bl_end_older_instances(void)
 
     free(tab);
 }
+
+int bl_running_game(char *title, size_t n)
+{
+    return bl_running_game_pid(title, n) > 0;
+}
+
+pid_t bl_running_game_pid(char *title, size_t n)
+{
+    size_t len = 0, off = 0;
+    uint8_t *tab = bl_proc_table(&len);
+    struct kinfo_proc *ki;
+    pid_t found = 0;
+
+    if (n)
+        title[0] = 0;
+
+    if (!tab || n < 2)
+    {
+        free(tab);
+        return 0;
+    }
+
+    while (!found && (ki = bl_proc_next(tab, len, &off)) != NULL)
+    {
+        uint8_t info[1024] = {0};
+
+        if (ki->ki_pid <= 0 || ki->ki_pid == getpid() || sceKernelGetAppInfo(ki->ki_pid, info) != 0)
+            continue;
+
+        if (memcmp(info + 16, "CUSA", 4) && memcmp(info + 16, "PPSA", 4))
+            continue;
+
+        size_t k = 0;
+
+        while (k + 1 < n && k < 9 && info[16 + k] >= 0x21 && info[16 + k] <= 0x7e)
+        {
+            title[k] = (char)info[16 + k];
+            k++;
+        }
+
+        title[k] = 0;
+        found = k == 9 ? ki->ki_pid : 0;
+    }
+
+    free(tab);
+
+    if (!found && n)
+        title[0] = 0;
+
+    return found;
+}

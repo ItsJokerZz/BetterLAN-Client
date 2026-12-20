@@ -28,4 +28,9 @@ void kill_previous(void);
 void bl_name_process(void);
 void bl_end_older_instances(void);
 
+// title id (CUSA.../PPSA...) of the game that is running, if any; 1 when found
+int bl_running_game(char *title, size_t n);
+
+pid_t bl_running_game_pid(char *title, size_t n);
+
 #endif

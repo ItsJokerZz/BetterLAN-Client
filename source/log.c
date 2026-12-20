@@ -145,11 +145,37 @@ void log_close(void)
     pthread_mutex_unlock(&log_qlock);
 }
 
+// moves files older builds left loose in /data into /data/BetterLAN
+void bl_data_dir_init(void)
+{
+    static const char *const loose[][2] = {
+        {"/data/BetterLAN.log", LOG_PATH},
+        {"/data/BetterLAN.log.prev", LOG_PREV_PATH},
+        {"/data/BetterLAN-update.state", BL_DATA_DIR "/update.state"},
+        {"/data/BetterLAN-update.state.tmp", NULL},
+    };
+
+    if ((mkdir(BL_DATA_DIR, 0777) != 0 && errno != EEXIST) || (mkdir(LOG_DIR, 0777) != 0 && errno != EEXIST))
+        return;
+
+    for (size_t i = 0; i < sizeof loose / sizeof loose[0]; i++)
+    {
+        struct stat st;
+
+        if (stat(loose[i][0], &st) != 0)
+            continue;
+
+        if (!loose[i][1] || stat(loose[i][1], &st) == 0 || rename(loose[i][0], loose[i][1]) != 0)
+            unlink(loose[i][0]);
+    }
+}
+
 void log_init(void)
 {
     clock_gettime(CLOCK_MONOTONIC, &log_started);
+    bl_data_dir_init();
 
-    if (rename(LOG_PATH, LOG_PATH ".prev") != 0)
+    if (rename(LOG_PATH, LOG_PREV_PATH) != 0)
         unlink(LOG_PATH);
 
     log_fd = open(LOG_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0666);

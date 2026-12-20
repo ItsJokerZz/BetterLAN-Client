@@ -21,22 +21,12 @@ endif
 
 include $(PS4_PAYLOAD_SDK)/toolchain/orbis.mk
 
-PS4_HOST := ps4
-PS4_PORT := 9090
-ELF := output/betterlan-ps4.elf
-CFLAGS := -Wall -Werror -g -Iinclude -Ivendor/monocypher
-SRC := $(wildcard source/*.c)
-CRYPTO := vendor/monocypher/monocypher.c vendor/monocypher/monocypher-ed25519.c
+PLATFORM    := ps4
+ARCH        := -mstackrealign
+SDK_BIN     := $(PS4_PAYLOAD_SDK)/bin
+DEPLOY      := $(PS4_DEPLOY)
+DEPLOY_HOST := ps4
+DEPLOY_PORT := 9090
+LIBS        := -lpthread -lSceUserService -lSceSysmodule -lSceNet -lSceNetCtl -lkernel_sys -lkernel
 
-.PHONY: all deploy clean
-all: $(ELF)
-
-$(ELF): $(SRC) $(wildcard include/*.h) $(CRYPTO) PS4.MK
-	mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -o $@ $(SRC) $(CRYPTO) -lpthread -lSceUserService -lSceSysmodule -lSceNet -lSceNetCtl -lkernel
-
-deploy: $(ELF)
-	$(PS4_DEPLOY) -h $(PS4_HOST) -p $(PS4_PORT) $(ELF)
-
-clean:
-	rm -f $(ELF)
+include BUILD.MK

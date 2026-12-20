@@ -68,7 +68,7 @@ static void bl_send_log_tail(int previous)
 {
     log_flush();
 
-    int fd = open(previous ? LOG_PATH ".prev" : LOG_PATH, O_RDONLY);
+    int fd = open(previous ? LOG_PREV_PATH : LOG_PATH, O_RDONLY);
 
     if (fd < 0)
     {

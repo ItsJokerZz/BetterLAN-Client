@@ -24,6 +24,8 @@ along with this program; see the file LICENSE. If not, see
 
 #define BL_PROCESS_NAME "BetterLAN"
 
+#define BL_DATA_DIR "/data/BetterLAN"
+
 #ifndef SO_REUSEPORT
 #define SO_REUSEPORT 0x0200
 #endif

@@ -30,6 +30,7 @@ along with this program; see the file LICENSE. If not, see
 #include "updater.h"
 #include "control.h"
 #include "process.h"
+#include "nphook.h"
 
 #define RELAY_SILENT_SEC 35
 #define KEEPALIVE_SEC    10
@@ -182,11 +183,12 @@ int main(void)
     notify(BL_NOTIFY_LOADED);
 
 restart_workers:;
-    pthread_t services[5];
-    int service_started[5] = {0};
-    void *(*service_fns[5])(void *) = {log_server_thread, control_thread, heartbeat_thread, garp_thread, update_thread};
+    pthread_t services[6];
+    int service_started[6] = {0};
+    void *(*service_fns[6])(void *) = {log_server_thread, control_thread, heartbeat_thread,
+                                       garp_thread,       update_thread,  nphook_thread};
 
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < 6; i++)
         service_started[i] = pthread_create(&services[i], NULL, service_fns[i], NULL) == 0;
 
     while (!quit)
@@ -265,7 +267,7 @@ restart_workers:;
             sleep(RECONNECT_SEC);
     }
 
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < 6; i++)
         if (service_started[i])
             pthread_join(services[i], NULL);
 

@@ -22,6 +22,7 @@ along with this program; see the file LICENSE. If not, see
 #include "discovery.h"
 #include "updater.h"
 #include "netinfo.h"
+#include "process.h"
 
 #define BL_TITLE_MAX    48
 #define BL_VER_MAX      16
@@ -54,6 +55,7 @@ enum
 
 static char bl_app_ver[BL_VER_MAX];
 
+static pthread_mutex_t bl_user_lock = PTHREAD_MUTEX_INITIALIZER;
 static int bl_name_err;
 static int bl_init_rc, bl_module_ok, bl_user_ready;
 
@@ -599,7 +601,7 @@ static long bl_json_int(const char *b, size_t n, const char *key)
     return v;
 }
 
-// PS4: a game is CATEGORY gd (or gdO for PS2 classics) and isn't filed under TV & Video
+// PS4: a game is CATEGORY gd (gdO for PS2 classics, gp once updated) and isn't filed under TV & Video
 static void bl_sfo_app(const uint8_t *sfo, size_t got, struct bl_app *app)
 {
     static const char *names[] = {"TITLE_01", "TITLE_18", "TITLE"};
@@ -608,10 +610,22 @@ static void bl_sfo_app(const uint8_t *sfo, size_t got, struct bl_app *app)
     for (unsigned i = 0; i < sizeof names / sizeof *names && !app->name[0]; i++)
         bl_sfo_str(sfo, got, names[i], app->name, sizeof app->name);
 
-    if (!bl_sfo_str(sfo, got, "APP_VER", app->ver, sizeof app->ver))
-        bl_sfo_str(sfo, got, "VERSION", app->ver, sizeof app->ver);
+    // APP_VER is meant to be the installed version and VERSION the master, but
+    // packages disagree: an installed update raises APP_VER (01.00 -> 01.41) while
+    // many merged packages raise VERSION instead and leave APP_VER at 01.00. Both
+    // are "NN.NN", so the higher one is the version the console actually runs.
+    char master[sizeof app->ver];
 
-    if (bl_sfo_str(sfo, got, "CATEGORY", cat, sizeof cat) && strcmp(cat, "gd") && strcmp(cat, "gdO"))
+    bl_sfo_str(sfo, got, "APP_VER", app->ver, sizeof app->ver);
+
+    if (bl_sfo_str(sfo, got, "VERSION", master, sizeof master) &&
+        (!app->ver[0] || (strlen(master) == strlen(app->ver) && strcmp(master, app->ver) > 0)))
+        memcpy(app->ver, master, sizeof master);
+
+    // once an update is installed the console swaps in the patch's param.sfo, whose
+    // CATEGORY is gp - an updated game is still a game
+    if (bl_sfo_str(sfo, got, "CATEGORY", cat, sizeof cat) && strcmp(cat, "gd") && strcmp(cat, "gdO") &&
+        strcmp(cat, "gp") && strcmp(cat, "gpO"))
         app->media = 1;
 
     if (bl_sfo_int(sfo, got, "DISP_LOCATION_1") == 1)
@@ -795,10 +809,30 @@ static void send_about(void)
     pthread_mutex_unlock(&tx_lock);
 }
 
+int bl_np_identity(char *name, size_t n, int32_t *user)
+{
+    pthread_mutex_lock(&bl_user_lock);
+
+    int found = bl_user_name(name, n);
+    int id = -1;
+
+    if (sceUserServiceGetForegroundUser(&id) < 0 || id < 0)
+    {
+        id = -1;
+
+        if (sceUserServiceGetInitialUser(&id) < 0 || id < 0)
+            id = -1;
+    }
+
+    *user = id;
+    pthread_mutex_unlock(&bl_user_lock);
+
+    return found;
+}
+
 void send_identity(void)
 {
-    static pthread_mutex_t user_lock = PTHREAD_MUTEX_INITIALIZER;
-    pthread_mutex_lock(&user_lock);
+    pthread_mutex_lock(&bl_user_lock);
 
     uint8_t packet[29 + BL_TITLE_MAX + 17] = {0, 2, 'B', 'L', 'U', '4'};
 
@@ -832,6 +866,11 @@ void send_identity(void)
     pthread_mutex_unlock(&auto_lock);
     title_id[sizeof title_id - 1] = 0;
 
+    // the port scan only names a game while it has a LAN socket open; in menus or
+    // between matches it has none, so fall back to whichever game is running
+    if (!title_id[0])
+        bl_running_game(title_id, sizeof title_id);
+
     char *label = (char *)packet + 29;
     struct bl_app app;
     int known = bl_app_info(title_id, &app);
@@ -861,5 +900,5 @@ void send_identity(void)
 
     pthread_mutex_unlock(&tx_lock);
     send_about();
-    pthread_mutex_unlock(&user_lock);
+    pthread_mutex_unlock(&bl_user_lock);
 }

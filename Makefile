@@ -15,7 +15,7 @@
 # <http://www.gnu.org/licenses/>.
 
 .DEFAULT_GOAL := all
-.PHONY: all ps4 ps5 clean
+.PHONY: all ps4 ps5 clean distclean
 
 all: ps4 ps5
 
@@ -26,4 +26,8 @@ ps5:
 	$(MAKE) -f PS5.MK
 
 clean:
-	rm -f output/betterlan-ps4.elf output/betterlan-ps5.elf
+	rm -rf build output/betterlan-ps4.elf output/betterlan-ps5.elf
+
+# also drops the fetched lib-ptrace, elfldr and nineS checkouts
+distclean: clean
+	rm -rf deps

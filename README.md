@@ -45,7 +45,19 @@ These are the only notifications it shows:
 | **BetterLAN is already running** | an older copy wouldn't stop, so this one stepped aside |
 | anything else | a message from the relay, like a heads up before a restart or a tip about your connection |
 
+## Games that want PSN for LAN
+
+Some games (Minecraft and others) won't open their LAN or System Link menu unless the console is signed in to PSN. When a game starts and the console isn't signed in, BetterLAN patches that game's PSN checks (`sceNpGetState`, `sceNpIsPlusMember`, `sceNpGetAccountIdA` and the rest of the list in `include/nphook_list.h`) so they answer as a signed-in console with your local user name.
+
+There's no plugin or `.sprx`, and nothing is written to the console. BetterLAN attaches to the game with [lib-ptrace](https://github.com/ps-payload-dev/lib-ptrace), maps a small hook image built from `nphook/` into it with [nineS](https://github.com/ps-payload-dev/NineS) and [elfldr](https://github.com/ps-payload-dev/elfldr-nxg), and points the start of each check at the hook. The image has no imports and starts no thread, so it only runs when the game makes one of those calls. The patches are in the game's own copy of the library and go away when the game closes.
+
+- If the console really is signed in to PSN, games are left alone.
+- To turn this off, create `/data/BetterLAN/nphook.off`.
+- `[np]` lines in the log show what was patched, and every 30 seconds which checks the game has made. `status` on the control port shows it too.
+
 ## Building
+
+lib-ptrace, elfldr and nineS are git submodules in `deps/`, so clone with `--recursive` (or run `git submodule update --init`). If they're missing, the build fetches them.
 
 You'll need the [PS4 payload SDK](https://github.com/ps4-payload-dev/sdk) and/or the [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk). Set `PS4_PAYLOAD_SDK` / `PS5_PAYLOAD_SDK` to where they're installed, e.g. `export PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk`.
 
@@ -63,7 +75,9 @@ Your console type, MAC, local IP, firmware, PSN name, the game you're playing, N
 
 ## Debugging
 
-The log is written to `/data/BetterLAN.log` and streamed live on port 9032:
+Everything BetterLAN keeps on the console is in `/data/BetterLAN/`. Files older builds left loose in `/data` are moved there on start.
+
+The log is written to `/data/BetterLAN/logs/current.txt` (the run before is `previous.txt`) and streamed live on port 9032:
 
 ```bash
 nc <console-ip> 9032

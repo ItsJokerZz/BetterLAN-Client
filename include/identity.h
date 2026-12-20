@@ -23,4 +23,6 @@ along with this program; see the file LICENSE. If not, see
 
 void send_identity(void);
 
+int bl_np_identity(char *name, size_t n, int32_t *user);
+
 #endif

@@ -99,6 +99,7 @@ int sceKernelSendNotificationRequest(int, notify_request_t *, size_t, int);
 void sceKernelSetProcessName(const char *name);
 int sceKernelGetAppInfo(int, void *);
 int sceKernelLoadStartModule(const char *, size_t, const void *, unsigned int, const void *, int *);
+int sceKernelDlsym(int, const char *, void **);
 
 int sceNetResolverCreate(const char *name, int memid, int flags);
 int sceNetResolverDestroy(int rid);

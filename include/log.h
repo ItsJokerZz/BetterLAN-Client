@@ -21,8 +21,14 @@ along with this program; see the file LICENSE. If not, see
 
 #include "betterlan.h"
 
+#define LOG_DIR BL_DATA_DIR "/logs"
+
 #ifndef LOG_PATH
-#define LOG_PATH "/data/BetterLAN.log"
+#define LOG_PATH LOG_DIR "/current.txt"
+#endif
+
+#ifndef LOG_PREV_PATH
+#define LOG_PREV_PATH LOG_DIR "/previous.txt"
 #endif
 
 #define BL_HEARTBEAT_FORMAT "[hb] up=%lus tx=%lu (%lu/s) rx=%lu (%lu/s) reconnects=%lu"
@@ -37,6 +43,7 @@ extern pthread_mutex_t log_lock;
 void log_flush(void);
 void log_close(void);
 void log_init(void);
+void bl_data_dir_init(void);
 void dbg(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void *log_server_thread(void *arg);
 

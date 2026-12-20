@@ -1,0 +1,9 @@
+[submodule "deps/lib-ptrace"]
+	path = deps/lib-ptrace
+	url = https://github.com/ps-payload-dev/lib-ptrace.git
+[submodule "deps/elfldr"]
+	path = deps/elfldr
+	url = https://github.com/ps-payload-dev/elfldr-nxg.git
+[submodule "deps/nines"]
+	path = deps/nines
+	url = https://github.com/ps-payload-dev/NineS.git

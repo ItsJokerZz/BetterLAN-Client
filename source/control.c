@@ -20,6 +20,7 @@ along with this program; see the file LICENSE. If not, see
 #include "control.h"
 #include "notify.h"
 #include "log.h"
+#include "nphook.h"
 
 // listens on the control port; a new build connects here and sends 'kill' to take over
 void *control_thread(void *arg)
@@ -111,9 +112,15 @@ void *control_thread(void *arg)
                 (void)!send(cs, "pong\n", 5, MSG_NOSIGNAL);
             else if (!strcmp(cmd, "status"))
             {
-                char status[160];
+                char status[288];
                 int len = snprintf(status, sizeof status, "link=%d tx=%lu rx=%lu reconn=%lu\n", link_up, stat_cap,
                                    stat_inj, stat_reconnects);
+
+                if (len > 0 && (size_t)len < sizeof status)
+                    len += nphook_status(status + len, sizeof status - (size_t)len);
+
+                if (len < 0 || (size_t)len >= sizeof status)
+                    len = (int)strlen(status);
 
                 (void)!send(cs, status, (size_t)len, MSG_NOSIGNAL);
             }

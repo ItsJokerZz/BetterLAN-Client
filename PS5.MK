@@ -21,22 +21,12 @@ endif
 
 include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
 
-PS5_HOST := ps5
-PS5_PORT := 9021
-ELF := output/betterlan-ps5.elf
-CFLAGS := -Wall -Werror -g -Iinclude -Ivendor/monocypher
-SRC := $(wildcard source/*.c)
-CRYPTO := vendor/monocypher/monocypher.c vendor/monocypher/monocypher-ed25519.c
+PLATFORM    := ps5
+ARCH        :=
+SDK_BIN     := $(PS5_PAYLOAD_SDK)/bin
+DEPLOY      := $(PS5_DEPLOY)
+DEPLOY_HOST := ps5
+DEPLOY_PORT := 9021
+LIBS        := -lpthread -lSceUserService -lSceSysmodule -lSceNet -lSceNetCtl -lSceNotification -lkernel_sys -lkernel
 
-.PHONY: all deploy clean
-all: $(ELF)
-
-$(ELF): $(SRC) $(wildcard include/*.h) $(CRYPTO) PS5.MK
-	mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -o $@ $(SRC) $(CRYPTO) -lpthread -lSceUserService -lSceSysmodule -lSceNet -lSceNetCtl -lSceNotification -lkernel
-
-deploy: $(ELF)
-	$(PS5_DEPLOY) -h $(PS5_HOST) -p $(PS5_PORT) $(ELF)
-
-clean:
-	rm -f $(ELF)
+include BUILD.MK
