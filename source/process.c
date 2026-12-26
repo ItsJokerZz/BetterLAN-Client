@@ -22,7 +22,53 @@ along with this program; see the file LICENSE. If not, see
 
 int bl_own_process;
 
-int bl_other_copy_running(void)
+static int bl_connect_control(int port)
+{
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+
+    if (s < 0)
+        return -1;
+
+    struct sockaddr_in sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET;
+    sa.sin_len = sizeof sa;
+    sa.sin_port = htons(port);
+
+    inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
+
+    struct timeval tv = {2, 0};
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+
+    if (connect(s, (struct sockaddr *)&sa, sizeof sa) == 0)
+        return s;
+
+    close(s);
+
+    return -1;
+}
+
+static void bl_ask_to_stop(int port)
+{
+    int s = bl_connect_control(port);
+
+    if (s < 0)
+        return;
+
+    char reply[16] = {0};
+    int stopping = send(s, "kill", 4, MSG_NOSIGNAL) == 4 && recv(s, reply, sizeof reply - 1, 0) > 0 &&
+                   !strncmp(reply, "stopping", 8);
+
+    close(s);
+
+    if (!stopping)
+        return;
+
+    dbg("[boot] asked a previous instance on port %d to exit", port);
+    sleep(3);
+}
+
+static int bl_copy_holds(int port)
 {
     for (int attempt = 0; attempt < 5; attempt++)
     {
@@ -37,7 +83,7 @@ int bl_other_copy_running(void)
         memset(&sa, 0, sizeof sa);
         sa.sin_family = AF_INET;
         sa.sin_len = sizeof sa;
-        sa.sin_port = htons(CONTROL_PORT);
+        sa.sin_port = htons(port);
 
         int free_port = bind(s, (struct sockaddr *)&sa, sizeof sa) == 0;
         close(s);
@@ -45,19 +91,14 @@ int bl_other_copy_running(void)
         if (free_port)
             return 0;
 
-        s = socket(AF_INET, SOCK_STREAM, 0);
+        s = bl_connect_control(port);
 
         if (s < 0)
             return 0;
 
-        inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
-
-        struct timeval tv = {2, 0};
-        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-
         char reply[16] = {0};
-        int ours = connect(s, (struct sockaddr *)&sa, sizeof sa) == 0 && send(s, "ping", 4, 0) == 4 &&
-                   recv(s, reply, sizeof reply - 1, 0) > 0 && !strncmp(reply, "pong", 4);
+        int ours = send(s, "ping", 4, MSG_NOSIGNAL) == 4 && recv(s, reply, sizeof reply - 1, 0) > 0 &&
+                   !strncmp(reply, "pong", 4);
 
         close(s);
 
@@ -65,42 +106,21 @@ int bl_other_copy_running(void)
             return 0;
 
         dbg("[boot] another BetterLAN still holds the control port; asking it again to stop");
-        kill_previous();
+        bl_ask_to_stop(port);
     }
 
     return 1;
 }
 
+int bl_other_copy_running(void)
+{
+    return bl_copy_holds(CONTROL_PORT) || bl_copy_holds(OLD_CONTROL_PORT);
+}
+
 void kill_previous(void)
 {
-    int s = socket(AF_INET, SOCK_STREAM, 0);
-
-    if (s < 0)
-        return;
-
-    struct sockaddr_in sa;
-    memset(&sa, 0, sizeof sa);
-    sa.sin_family = AF_INET;
-    sa.sin_len = sizeof sa;
-    sa.sin_port = htons(CONTROL_PORT);
-
-    inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
-
-    struct timeval tv = {2, 0};
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-
-    if (connect(s, (struct sockaddr *)&sa, sizeof sa) == 0)
-    {
-        (void)!send(s, "kill", 4, 0);
-
-        char b[16];
-        (void)!recv(s, b, sizeof b, 0);
-        dbg("[boot] asked a previous instance to exit");
-        close(s);
-        sleep(3);
-    }
-    else
-        close(s);
+    bl_ask_to_stop(CONTROL_PORT);
+    bl_ask_to_stop(OLD_CONTROL_PORT);
 }
 
 static uint8_t *bl_proc_table(size_t *len)

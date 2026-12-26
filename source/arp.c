@@ -188,6 +188,62 @@ int add_ifalias(const char *ifn, const char *addr)
     return -1;
 }
 
+static int remove_ifalias(int s, const char *ifn, uint32_t ip)
+{
+    struct ifreq rq;
+    memset(&rq, 0, sizeof rq);
+    strncpy(rq.ifr_name, ifn, IFNAMSIZ - 1);
+
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_len = sizeof a;
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = ip;
+
+    memcpy(&rq.ifr_addr, &a, sizeof a);
+
+    return ioctl(s, SIOCDIFADDR, &rq);
+}
+
+// keeps the segment address on the adapter in use and off any other
+void place_ifalias(void)
+{
+    struct ifaddrs *ifa;
+    int s = socket(AF_INET, SOCK_DGRAM, 0), present = 0;
+
+    if (s < 0)
+        return;
+
+    if (getifaddrs(&ifa))
+    {
+        close(s);
+        return;
+    }
+
+    for (struct ifaddrs *p = ifa; p; p = p->ifa_next)
+    {
+        if (!p->ifa_addr || p->ifa_addr->sa_family != AF_INET || (p->ifa_flags & IFF_LOOPBACK) ||
+            ((struct sockaddr_in *)p->ifa_addr)->sin_addr.s_addr != seg_self_be)
+            continue;
+
+        if (!strcmp(p->ifa_name, ifname))
+            present = 1;
+        else if (remove_ifalias(s, p->ifa_name, seg_self_be) < 0)
+            dbg("[seg] could not take the alias off %s errno=%d", p->ifa_name, errno);
+    }
+
+    freeifaddrs(ifa);
+    close(s);
+
+    if (!present)
+    {
+        char t[INET_ADDRSTRLEN] = "?";
+
+        inet_ntop(AF_INET, &seg_self_be, t, sizeof t);
+        add_ifalias(ifname, t);
+    }
+}
+
 int peer_alias(uint32_t ip, int add)
 {
     int s = socket(AF_INET, SOCK_DGRAM, 0);
@@ -214,20 +270,7 @@ int peer_alias(uint32_t ip, int add)
             rc = ioctl(s, SIOCAIFADDR, &rq);
     }
     else
-    {
-        struct ifreq rq;
-        memset(&rq, 0, sizeof rq);
-        strcpy(rq.ifr_name, "lo0");
-
-        struct sockaddr_in a;
-        memset(&a, 0, sizeof a);
-        a.sin_len = sizeof a;
-        a.sin_family = AF_INET;
-        a.sin_addr.s_addr = ip;
-
-        memcpy(&rq.ifr_addr, &a, sizeof a);
-        rc = ioctl(s, SIOCDIFADDR, &rq);
-    }
+        rc = remove_ifalias(s, "lo0", ip);
 
     if (rc < 0)
         dbg("[proxy] alias %s failed errno=%d", add ? "add" : "remove", errno);

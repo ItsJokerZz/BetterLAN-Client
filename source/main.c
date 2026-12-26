@@ -52,6 +52,7 @@ uint16_t ip_ident = 1;
 int sock_fd = -1;
 volatile int link_up = 0;
 volatile int quit = 0;
+static volatile int address_known = 0;
 static time_t link_since = 0;
 volatile time_t relay_heard = 0;
 pthread_mutex_t tx_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -83,9 +84,15 @@ static void *heartbeat_thread(void *arg)
             send_identity();
             direct_announce();
 
-            if (relay_heard && time(NULL) - relay_heard > RELAY_SILENT_SEC)
+            int lost = address_known && !iface_has_address(primary_ip_be);
+
+            if (lost || (relay_heard && time(NULL) - relay_heard > RELAY_SILENT_SEC))
             {
-                dbg("[net] relay silent %lds - reconnecting", (long)(time(NULL) - relay_heard));
+                if (lost)
+                    dbg("[net] %s lost its address - reconnecting", ifname);
+                else
+                    dbg("[net] relay silent %lds - reconnecting", (long)(time(NULL) - relay_heard));
+
                 relay_heard = 0;
                 link_up = 0;
                 shutdown(sock_fd, SHUT_RDWR);
@@ -209,6 +216,9 @@ restart_workers:;
             sleep(RECONNECT_SEC);
             continue;
         }
+
+        address_known = follow_iface(sock_fd);
+        place_ifalias();
 
         link_up = 1;
         relay_heard = time(NULL);

@@ -126,8 +126,14 @@ static int nph_image_ok(void)
 }
 
 // asks the console's own NP state from this process; -1 when it can't tell
+// a PS5 payload can't: sceNpGetState hits an unresolved import there and the kernel stops BetterLAN
 static int nph_console_signed_in(int32_t user)
 {
+#if BL_PLATFORM == 5
+    (void)user;
+
+    return -1;
+#else
     typedef int32_t (*get_state_t)(int32_t, int32_t *);
     static get_state_t get_state;
     static int tried;
@@ -158,6 +164,7 @@ static int nph_console_signed_in(int32_t user)
     }
 
     return state == 2;
+#endif
 }
 
 static uint64_t nph_account_id(const char *name, int32_t user)

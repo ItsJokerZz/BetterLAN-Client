@@ -24,6 +24,7 @@ along with this program; see the file LICENSE. If not, see
 int handle_arp(const uint8_t *f, int flen);
 void *garp_thread(void *arg);
 int add_ifalias(const char *ifn, const char *addr);
+void place_ifalias(void);
 int peer_alias(uint32_t ip, int add);
 
 #endif

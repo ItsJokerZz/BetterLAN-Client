@@ -143,6 +143,30 @@ int resolve_host(const char *host, struct in_addr *out)
     return -1;
 }
 
+static int in_segment(uint32_t ip)
+{
+    return (ntohl(ip) & 0xffff0000u) == 0x0a0d0000u;
+}
+
+static uint32_t iface_address(const struct ifaddrs *p)
+{
+    if (!p->ifa_addr || p->ifa_addr->sa_family != AF_INET)
+        return 0;
+
+    return ((struct sockaddr_in *)p->ifa_addr)->sin_addr.s_addr;
+}
+
+static void use_address(const struct ifaddrs *p)
+{
+    primary_ip_be = iface_address(p);
+
+    if (p->ifa_netmask)
+    {
+        primary_mask_be = ((struct sockaddr_in *)p->ifa_netmask)->sin_addr.s_addr;
+        primary_broadcast_be = primary_ip_be | ~primary_mask_be;
+    }
+}
+
 int discover_iface(void)
 {
     struct ifaddrs *ifa, *p;
@@ -191,18 +215,8 @@ int discover_iface(void)
 
         if (p->ifa_addr->sa_family == AF_INET)
         {
-            uint32_t a = ((struct sockaddr_in *)p->ifa_addr)->sin_addr.s_addr;
-
-            if ((ntohl(a) & 0xffff0000u) != 0x0a0d0000u)
-            {
-                primary_ip_be = a;
-
-                if (p->ifa_netmask)
-                {
-                    primary_mask_be = ((struct sockaddr_in *)p->ifa_netmask)->sin_addr.s_addr;
-                    primary_broadcast_be = a | ~primary_mask_be;
-                }
-            }
+            if (!in_segment(iface_address(p)))
+                use_address(p);
         }
         else if (p->ifa_addr->sa_family == AF_LINK)
         {
@@ -221,6 +235,65 @@ int discover_iface(void)
     dbg("[if] %s mac=%s ip=%s", ifname, macstr(local_mac, m), ip);
 
     return 0;
+}
+
+int iface_has_address(uint32_t ip)
+{
+    struct ifaddrs *ifa;
+
+    if (getifaddrs(&ifa))
+        return 1;
+
+    int found = 0;
+
+    for (struct ifaddrs *p = ifa; p && !found; p = p->ifa_next)
+        found = iface_address(p) == ip && (p->ifa_flags & IFF_UP);
+
+    freeifaddrs(ifa);
+
+    return found;
+}
+
+// switches to the adapter the relay link runs on, which changes between cable and Wi-Fi
+int follow_iface(int fd)
+{
+    struct sockaddr_in used;
+    socklen_t len = sizeof used;
+    struct ifaddrs *ifa, *p;
+
+    if (getsockname(fd, (struct sockaddr *)&used, &len) || getifaddrs(&ifa))
+        return 0;
+
+    const char *name = NULL;
+    const struct ifaddrs *best = NULL;
+
+    for (p = ifa; p && !name; p = p->ifa_next)
+        if (used.sin_addr.s_addr && iface_address(p) == used.sin_addr.s_addr && !(p->ifa_flags & IFF_LOOPBACK))
+            name = p->ifa_name;
+
+    for (p = ifa; p && name; p = p->ifa_next)
+    {
+        uint32_t a = iface_address(p);
+
+        if (a && !in_segment(a) && !strcmp(p->ifa_name, name) && (!best || a == used.sin_addr.s_addr))
+            best = p;
+    }
+
+    if (best && (iface_address(best) != primary_ip_be || strcmp(best->ifa_name, ifname)))
+    {
+        char ip[INET_ADDRSTRLEN] = "?";
+
+        memset(ifname, 0, IFNAMSIZ);
+        strncpy(ifname, best->ifa_name, IFNAMSIZ - 1);
+        use_address(best);
+        inet_ntop(AF_INET, &primary_ip_be, ip, sizeof ip);
+
+        dbg("[if] now on %s ip=%s", ifname, ip);
+    }
+
+    freeifaddrs(ifa);
+
+    return best != NULL;
 }
 
 // hashes the MAC into a stable host address on the shared 10.13.x.x segment

@@ -36,8 +36,9 @@ along with this program; see the file LICENSE. If not, see
 #define RESOLVE_RETRY 2
 #define CONNECT_TIMEO 5
 
-#define CONTROL_PORT 9031
-#define MAX_FRAME    2048
+#define CONTROL_PORT     9033
+#define OLD_CONTROL_PORT 9031
+#define MAX_FRAME        2048
 
 struct queue_stats
 {

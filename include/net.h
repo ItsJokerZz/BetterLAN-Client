@@ -26,6 +26,8 @@ void tune_udp(int fd);
 ssize_t timed_recv(int fd, void *buf, size_t size, struct sockaddr_in *from, int flags, struct queue_stats *stats);
 int resolve_host(const char *host, struct in_addr *out);
 int discover_iface(void);
+int iface_has_address(uint32_t ip);
+int follow_iface(int fd);
 uint32_t seg_host_from_mac(const uint8_t *m);
 int connect_any(void);
 int tunnel_send(const uint8_t *frame, int flen);

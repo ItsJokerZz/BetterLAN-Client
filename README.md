@@ -51,7 +51,7 @@ Some games (Minecraft and others) won't open their LAN or System Link menu unles
 
 There's no plugin or `.sprx`, and nothing is written to the console. BetterLAN attaches to the game with [lib-ptrace](https://github.com/ps-payload-dev/lib-ptrace), maps a small hook image built from `nphook/` into it with [nineS](https://github.com/ps-payload-dev/NineS) and [elfldr](https://github.com/ps-payload-dev/elfldr-nxg), and points the start of each check at the hook. The image has no imports and starts no thread, so it only runs when the game makes one of those calls. The patches are in the game's own copy of the library and go away when the game closes.
 
-- If the console really is signed in to PSN, games are left alone.
+- On PS4, games are left alone if the console really is signed in to PSN. A PS5 can't tell, so its games are always patched.
 - To turn this off, create `/data/BetterLAN/nphook.off`.
 - `[np]` lines in the log show what was patched, and every 30 seconds which checks the game has made. `status` on the control port shows it too.
 
@@ -83,7 +83,7 @@ The log is written to `/data/BetterLAN/logs/current.txt` (the run before is `pre
 nc <console-ip> 9032
 ```
 
-Port 9031 is the control port. `ping`, `status` and `kill` work there.
+Port 9033 is the control port. `ping`, `status` and `kill` work there.
 
 **Nobody shows up in the lobby:** look for `[auto]` lines on both consoles and compare the ports. If they don't match, one game hasn't opened its LAN socket yet, so go into the System Link menu and check again.
 
