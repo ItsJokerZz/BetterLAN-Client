@@ -49,6 +49,7 @@ extern unsigned client_next;
 int bl_echo_seen(const uint8_t *p, int n, uint16_t port);
 void proxy_cleanup(void);
 void proxy_release_ports(const struct auto_endpoints *gone);
+void proxy_release_peer(const uint8_t *mac, const struct auto_endpoints *ep, uint32_t lan_ip);
 void tunnel_to_local(const uint8_t *fr, int flen);
 void proxy_prebind_peers(void);
 

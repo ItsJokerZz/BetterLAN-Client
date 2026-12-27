@@ -239,22 +239,20 @@ void proxy_cleanup(void)
     pthread_mutex_unlock(&proxy_lock);
 }
 
-void proxy_release_ports(const struct auto_endpoints *gone)
+// drops every proxy flagged in drop[], fixing up client bindings and
+// releasing arp aliases no remaining proxy still needs; proxy_lock held
+static void proxy_drop(const int *drop, const char *reason)
 {
-    pthread_mutex_lock(&proxy_lock);
-
     int moved[MAX_PROXIES], kept = 0, released = 0;
     uint32_t dropped[MAX_PROXIES];
 
     for (int i = 0; i < n_proxies; i++)
     {
-        if (auto_has_port(gone, proxies[i].port))
+        if (drop[i])
         {
             char a[INET_ADDRSTRLEN];
             inet_ntop(AF_INET, &proxies[i].ip, a, sizeof a);
-            dbg("[proxy] released peer %s:%u; this console's game let that port go and may "
-                "bind it again",
-                a, proxies[i].port);
+            dbg("[proxy] released peer %s:%u; %s", a, proxies[i].port, reason);
             close(proxies[i].fd);
             dropped[released++] = proxies[i].ip;
             moved[i] = -1;
@@ -266,35 +264,68 @@ void proxy_release_ports(const struct auto_endpoints *gone)
         }
     }
 
-    if (released)
+    if (!released)
+        return;
+
+    for (int j = 0; j < 256; j++)
     {
-        for (int j = 0; j < 256; j++)
-        {
-            if (!clients[j].ip || clients[j].proxy < 0 || clients[j].proxy >= n_proxies)
-                continue;
+        if (!clients[j].ip || clients[j].proxy < 0 || clients[j].proxy >= n_proxies)
+            continue;
 
-            if (moved[clients[j].proxy] < 0)
-                memset(&clients[j], 0, sizeof clients[j]);
-            else
-                clients[j].proxy = moved[clients[j].proxy];
-        }
-
-        n_proxies = kept;
-
-        for (int r = 0; r < released; r++)
-        {
-            int still = 0;
-
-            for (int i = 0; i < n_proxies && !still; i++)
-                still = proxies[i].ip == dropped[r];
-
-            for (int q = 0; q < r && !still; q++)
-                still = dropped[q] == dropped[r];
-
-            if (!still)
-                peer_alias(dropped[r], 0);
-        }
+        if (moved[clients[j].proxy] < 0)
+            memset(&clients[j], 0, sizeof clients[j]);
+        else
+            clients[j].proxy = moved[clients[j].proxy];
     }
+
+    n_proxies = kept;
+
+    for (int r = 0; r < released; r++)
+    {
+        int still = 0;
+
+        for (int i = 0; i < n_proxies && !still; i++)
+            still = proxies[i].ip == dropped[r];
+
+        for (int q = 0; q < r && !still; q++)
+            still = dropped[q] == dropped[r];
+
+        if (!still)
+            peer_alias(dropped[r], 0);
+    }
+}
+
+void proxy_release_ports(const struct auto_endpoints *gone)
+{
+    pthread_mutex_lock(&proxy_lock);
+
+    int drop[MAX_PROXIES];
+
+    for (int i = 0; i < n_proxies; i++)
+        drop[i] = auto_has_port(gone, proxies[i].port);
+
+    proxy_drop(drop, "this console's game let that port go and may bind it again");
+
+    pthread_mutex_unlock(&proxy_lock);
+}
+
+// drops stand-ins for one peer that no longer apply: ep is the peer's
+// current advertised ports (NULL if the peer left entirely) and lan_ip its
+// current LAN address, so a port it stopped advertising or an address it no
+// longer uses is freed instead of sitting on the table forever
+void proxy_release_peer(const uint8_t *mac, const struct auto_endpoints *ep, uint32_t lan_ip)
+{
+    uint32_t alias_ip = htonl(0x0a0d0000u | seg_host_from_mac(mac));
+
+    pthread_mutex_lock(&proxy_lock);
+
+    int drop[MAX_PROXIES];
+
+    for (int i = 0; i < n_proxies; i++)
+        drop[i] = !memcmp(proxies[i].mac, mac, 6) &&
+                  (!ep || !auto_has_port(ep, proxies[i].port) || (proxies[i].ip != alias_ip && proxies[i].ip != lan_ip));
+
+    proxy_drop(drop, ep ? "peer stopped advertising that port or address" : "peer is gone");
 
     pthread_mutex_unlock(&proxy_lock);
 }
@@ -370,13 +401,17 @@ void tunnel_to_local(const uint8_t *fr, int flen)
 
     pthread_mutex_lock(&proxy_lock);
 
-    for (int j = 0; j < 256; j++)
+    for (unsigned k = 0; k < 256; k++)
+    {
+        int j = (int)((client_next - 1 - k) % 256);
+
         if (clients[j].ip && clients[j].port == dport && clients[j].proxy >= 0 && clients[j].proxy < n_proxies &&
             !memcmp(proxies[clients[j].proxy].mac, fr + 6, 6))
         {
             peer = proxies[clients[j].proxy].ip;
             break;
         }
+    }
     pthread_mutex_unlock(&proxy_lock);
 
     int pi = proxy_get(peer, (uint16_t)((udp[0] << 8) | udp[1]), fr + 6);
@@ -399,12 +434,16 @@ void tunnel_to_local(const uint8_t *fr, int flen)
     else if (bcast)
         to.sin_addr.s_addr = primary_broadcast_be ? primary_broadcast_be : odst;
     else
-        for (int j = 0; j < 256; j++)
+        for (unsigned k = 0; k < 256; k++)
+        {
+            int j = (int)((client_next - 1 - k) % 256);
+
             if (clients[j].port == dport && clients[j].proxy == pi)
             {
                 to.sin_addr.s_addr = clients[j].ip;
                 break;
             }
+        }
     int fd = proxies[pi].fd;
 
     for (int j = 0; j < n_proxies; j++)

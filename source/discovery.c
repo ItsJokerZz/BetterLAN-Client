@@ -336,7 +336,8 @@ void auto_receive(const uint8_t *f, int len)
     time_t now = time(NULL);
     pthread_mutex_lock(&auto_lock);
 
-    int slot = -1;
+    int slot = -1, evict = 0;
+    uint8_t evicted_mac[6] = {0};
 
     for (unsigned i = 0; i < AUTO_PEERS; i++)
     {
@@ -353,15 +354,32 @@ void auto_receive(const uint8_t *f, int len)
     if (slot >= 0)
     {
         if (memcmp(auto_peers[slot].mac, f + 6, 6))
+        {
             auto_peers[slot].active = 0;
+
+            if (auto_peers[slot].seen && !auto_peers[slot].proxy_freed)
+            {
+                evict = 1;
+                memcpy(evicted_mac, auto_peers[slot].mac, 6);
+            }
+        }
 
         memcpy(auto_peers[slot].mac, f + 6, 6);
         auto_peers[slot].seen = now;
         auto_peers[slot].lan_ip = lan_ip;
         auto_peers[slot].ep = ep;
+        auto_peers[slot].proxy_freed = 0;
     }
 
     pthread_mutex_unlock(&auto_lock);
+
+    // reconcile outside auto_lock: proxy_get() takes proxy_lock then auto_lock,
+    // so freeing proxies must never happen the other way around
+    if (evict)
+        proxy_release_peer(evicted_mac, NULL, 0);
+
+    if (slot >= 0)
+        proxy_release_peer(f + 6, &ep, lan_ip);
 }
 
 int auto_allowed(uint16_t port)
@@ -564,6 +582,8 @@ void auto_update(void)
     wanted = local;
 
     int peers_live = 0, shared_port = 0;
+    uint8_t timed_out[AUTO_PEERS][6];
+    unsigned ntimed = 0;
 
     for (unsigned i = 0; i < AUTO_PEERS; i++)
         if (auto_peers[i].seen && now - auto_peers[i].seen <= AUTO_TTL)
@@ -581,7 +601,17 @@ void auto_update(void)
             for (unsigned j = 0; j < auto_peers[i].ep.ng; j++)
                 auto_group_add(&wanted, auto_peers[i].ep.groups[j]);
         }
+        else if (auto_peers[i].seen && !auto_peers[i].proxy_freed)
+        {
+            auto_peers[i].proxy_freed = 1;
+            memcpy(timed_out[ntimed++], auto_peers[i].mac, 6);
+        }
     pthread_mutex_unlock(&auto_lock);
+
+    // peer timed out without another peer's packet reusing its slot (see
+    // auto_receive); free its stand-ins here instead
+    for (unsigned i = 0; i < ntimed; i++)
+        proxy_release_peer(timed_out[i], NULL, 0);
 
     static int auto_mismatch_said;
 

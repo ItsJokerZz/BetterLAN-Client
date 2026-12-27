@@ -42,6 +42,7 @@ struct auto_peer
     time_t active;
     uint32_t lan_ip;
     struct auto_endpoints ep;
+    int proxy_freed;
 };
 
 struct auto_watch
