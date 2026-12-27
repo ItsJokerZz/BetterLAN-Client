@@ -57,7 +57,7 @@ There's no plugin or `.sprx`, and nothing is written to the console. BetterLAN a
 
 ## Building
 
-lib-ptrace, elfldr and nineS are git submodules in `deps/`, so clone with `--recursive` (or run `git submodule update --init`). If they're missing, the build fetches them.
+lib-ptrace, elfldr and nineS are git submodules in `deps/`, so clone with `--recursive` (or run `git submodule update --init`). If they're missing, the build fetches them. Every build also updates lib-ptrace to its newest version.
 
 You'll need the [PS4 payload SDK](https://github.com/ps4-payload-dev/sdk) and/or the [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk). Set `PS4_PAYLOAD_SDK` / `PS5_PAYLOAD_SDK` to where they're installed, e.g. `export PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk`.
 

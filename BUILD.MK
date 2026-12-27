@@ -43,7 +43,7 @@ CXXSRC := $(wildcard source/*.cpp)
 CRYPTO := vendor/monocypher/monocypher.c vendor/monocypher/monocypher-ed25519.c
 OBJ    := $(SRC:source/%.c=$(BUILD)/%.o) $(CXXSRC:source/%.cpp=$(BUILD)/%.o) \
           $(CRYPTO:vendor/monocypher/%.c=$(BUILD)/%.o) $(BUILD)/nphook_blob.o
-HEADERS := $(wildcard include/*.h)
+HEADERS := $(wildcard include/*.h $(PTRACE_DIR)/headers/*.h)
 
 .PHONY: all deploy clean
 all: $(ELF)
@@ -53,7 +53,7 @@ $(PTRACE_DIR)/.git $(ELFLDR_DIR)/.git $(NINES_DIR)/.git:
 	git submodule update --init $(patsubst %/.git,%,$@) 2>/dev/null || \
 	  git clone --depth 1 $(DEPS_REPO)/$(DEP_REPO_$(notdir $(patsubst %/.git,%,$@))).git $(patsubst %/.git,%,$@)
 
-$(PTRACE_LIB): | $(PTRACE_DIR)/.git
+$(PTRACE_LIB): $(wildcard $(PTRACE_DIR)/source/*.c $(PTRACE_DIR)/headers/*.h) | $(PTRACE_DIR)/.git
 	$(MAKE) -C $(PTRACE_DIR) PLATFORM=$(PLATFORM)
 
 $(ELFLDR_LIB): $(PTRACE_LIB) | $(ELFLDR_DIR)/.git

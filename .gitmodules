@@ -1,6 +1,7 @@
 [submodule "deps/lib-ptrace"]
 	path = deps/lib-ptrace
 	url = https://github.com/ps-payload-dev/lib-ptrace.git
+	branch = main
 [submodule "deps/elfldr"]
 	path = deps/elfldr
 	url = https://github.com/ps-payload-dev/elfldr-nxg.git

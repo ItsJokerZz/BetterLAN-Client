@@ -18,6 +18,7 @@ along with this program; see the file LICENSE. If not, see
 
 #include <elf.h>
 #include <sys/mman.h>
+#include <sys/proc.h>
 
 #include <ptrace.h>
 
@@ -35,6 +36,8 @@ along with this program; see the file LICENSE. If not, see
 #define NPH_PAGE        0x4000ul
 #define NPH_HITS_SEC    30
 #define NPH_NO_NP_SEC   60
+#define NPH_POLL_MS     250
+#define NPH_TRIES       8
 
 extern const unsigned char nphook_elf[];
 extern const unsigned long nphook_elf_size;
@@ -203,16 +206,44 @@ static int nph_write_text(pid_t pid, uintptr_t at, const void *bytes, size_t len
     return rc ? -1 : 0;
 }
 
+enum nph_result
+{
+    NPH_DONE,
+    NPH_WAIT,
+    NPH_RETRY
+};
+
 struct nph_game
 {
     pid_t pid;
+    int tries;
     char title[16];
     unsigned handle;
     uintptr_t hits;
 };
 
+// a debugger or loader still has the game, or it's still being started
+static int nph_game_busy(pid_t pid)
+{
+    long flags = bl_process_flags(pid);
+
+    return flags == -1 || (flags & (P_TRACED | P_INEXEC | P_WEXIT));
+}
+
+// the stopped game hasn't run its first instruction yet, so whoever started it may still need it
+static int nph_game_at_entry(pid_t pid)
+{
+    unsigned long entry = kernel_dynlib_entry_addr(pid, 0), base = kernel_dynlib_mapbase_addr(pid, 0);
+    struct reg regs;
+
+    if (entry < base)
+        entry += base;
+
+    return entry && !pt_getregs(pid, &regs) && (unsigned long)regs.r_rip == entry;
+}
+
 // maps the hook image into the stopped game and points each NP export at its replacement
-static int nph_inject(struct nph_game *g)
+static enum nph_result nph_inject(struct nph_game *g)
 {
     uint64_t off_cfg = 0, off_hits = 0, off_fn[NPH_COUNT];
     long target[NPH_COUNT];
@@ -222,7 +253,7 @@ static int nph_inject(struct nph_game *g)
     {
         dbg("[np] the hook image in this build is broken; not patching");
         nph_set_state("broken image");
-        return -1;
+        return NPH_DONE;
     }
 
     for (int i = 0; i < NPH_COUNT; i++)
@@ -235,7 +266,7 @@ static int nph_inject(struct nph_game *g)
         {
             dbg("[np] the hook image has no %s; not patching", fn);
             nph_set_state("broken image");
-            return -1;
+            return NPH_DONE;
         }
 
         target[i] = kernel_dynlib_dlsym(g->pid, g->handle, nph_names[i]);
@@ -250,7 +281,7 @@ static int nph_inject(struct nph_game *g)
     {
         dbg("[np] none of the PSN checks could be found in %s; nothing to patch", g->title);
         nph_set_state("%s: nothing to patch", g->title);
-        return -1;
+        return NPH_DONE;
     }
 
     struct nph_config cfg;
@@ -274,7 +305,7 @@ static int nph_inject(struct nph_game *g)
         {
             dbg("[np] can't enable ptrace on this firmware (errno=%d); PSN patching is off", errno);
             nph_set_state("ptrace unavailable");
-            return -1;
+            return NPH_DONE;
         }
 
         ptrace_ready = 1;
@@ -288,7 +319,14 @@ static int nph_inject(struct nph_game *g)
         dbg("[np] can't attach to %s (pid %d, errno=%d)", g->title, (int)g->pid, errno);
         nb_restore_authid(authid);
         nph_set_state("%s: attach failed", g->title);
-        return -1;
+        return NPH_RETRY;
+    }
+
+    if (nph_game_at_entry(g->pid))
+    {
+        pt_detach(g->pid, 0);
+        nb_restore_authid(authid);
+        return NPH_WAIT;
     }
 
     int first = 0;
@@ -304,7 +342,7 @@ static int nph_inject(struct nph_game *g)
         nb_restore_authid(authid);
         dbg("[np] %s was already patched by an earlier BetterLAN", g->title);
         nph_set_state("%s: patched earlier", g->title);
-        return 0;
+        return NPH_DONE;
     }
 
     struct nb_image img;
@@ -315,7 +353,7 @@ static int nph_inject(struct nph_game *g)
         nb_restore_authid(authid);
         dbg("[np] couldn't map the hooks into %s (nineS error %d)", g->title, img.error);
         nph_set_state("%s: map failed", g->title);
-        return -1;
+        return NPH_RETRY;
     }
 
     if (pt_copyin(g->pid, &cfg, img.base + (intptr_t)off_cfg, sizeof cfg))
@@ -325,7 +363,7 @@ static int nph_inject(struct nph_game *g)
         nb_restore_authid(authid);
         dbg("[np] couldn't write the hook settings into %s (errno=%d)", g->title, errno);
         nph_set_state("%s: map failed", g->title);
-        return -1;
+        return NPH_RETRY;
     }
 
     int hooked = 0;
@@ -358,8 +396,17 @@ static int nph_inject(struct nph_game *g)
             dbg("[np] couldn't patch %s in %s (errno=%d)", nph_names[i], g->title, errno);
     }
 
+    if (!hooked)
+        pt_munmap(g->pid, img.base, img.size);
+
     pt_detach(g->pid, 0);
     nb_restore_authid(authid);
+
+    if (!hooked)
+    {
+        nph_set_state("%s: patch failed", g->title);
+        return NPH_RETRY;
+    }
 
     g->hits = (uintptr_t)img.base + off_hits;
 
@@ -367,7 +414,7 @@ static int nph_inject(struct nph_game *g)
         name, (unsigned long)img.base, img.size);
     nph_set_state("%s: %d/%d patched", g->title, hooked, resolved);
 
-    return hooked ? 0 : -1;
+    return NPH_DONE;
 }
 
 static void nph_report_hits(const struct nph_game *g, uint32_t *last_total)
@@ -402,6 +449,7 @@ void *nphook_thread(void *arg)
     struct nph_game g;
     pid_t done = 0, seen = 0;
     time_t seen_at = 0, hits_at = 0;
+    unsigned wait_ms = 1000;
     uint32_t last_total = 0;
     int was_off = -1, told_no_np = 0;
 
@@ -410,7 +458,8 @@ void *nphook_thread(void *arg)
 
     while (!quit)
     {
-        sleep(1);
+        usleep(wait_ms * 1000);
+        wait_ms = 1000;
 
         int off = access(NPH_OFF_FILE, F_OK) == 0;
 
@@ -476,8 +525,11 @@ void *nphook_thread(void *arg)
             continue;
         }
 
-        done = pid;
-        hits_at = now;
+        if (nph_game_busy(pid))
+        {
+            wait_ms = NPH_POLL_MS;
+            continue;
+        }
 
         char name[NPH_NAME_SIZE + 1];
         int32_t user = -1;
@@ -488,10 +540,28 @@ void *nphook_thread(void *arg)
         {
             dbg("[np] this console is signed in to PSN; leaving %s's PSN checks alone", g.title);
             nph_set_state("%s: signed in, not patched", g.title);
+            done = pid;
             continue;
         }
 
-        nph_inject(&g);
+        enum nph_result result = nph_inject(&g);
+
+        if (result == NPH_WAIT)
+        {
+            wait_ms = NPH_POLL_MS;
+        }
+        else if (result == NPH_RETRY && ++g.tries < NPH_TRIES)
+        {
+            wait_ms = (unsigned)g.tries * 2 * NPH_POLL_MS;
+        }
+        else
+        {
+            if (result == NPH_RETRY)
+                dbg("[np] giving up on %s after %d tries", g.title, g.tries);
+
+            done = pid;
+            hits_at = now;
+        }
     }
 
     return NULL;

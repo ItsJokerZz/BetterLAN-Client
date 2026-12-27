@@ -316,6 +316,25 @@ void bl_end_older_instances(void)
     free(tab);
 }
 
+long bl_process_flags(pid_t pid)
+{
+    size_t len = 0, off = 0;
+    uint8_t *tab = bl_proc_table(&len);
+    struct kinfo_proc *ki;
+    long flags = -1;
+
+    while (tab && (ki = bl_proc_next(tab, len, &off)) != NULL)
+        if (ki->ki_pid == pid)
+        {
+            flags = ki->ki_flag;
+            break;
+        }
+
+    free(tab);
+
+    return flags;
+}
+
 int bl_running_game(char *title, size_t n)
 {
     return bl_running_game_pid(title, n) > 0;

@@ -33,4 +33,7 @@ int bl_running_game(char *title, size_t n);
 
 pid_t bl_running_game_pid(char *title, size_t n);
 
+// P_* flags of a process, -1 when it's gone
+long bl_process_flags(pid_t pid);
+
 #endif

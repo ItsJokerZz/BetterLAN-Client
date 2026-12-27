@@ -15,15 +15,20 @@
 # <http://www.gnu.org/licenses/>.
 
 .DEFAULT_GOAL := all
-.PHONY: all ps4 ps5 clean distclean
+.PHONY: all ps4 ps5 lib-ptrace clean distclean
 
 all: ps4 ps5
 
-ps4:
+ps4: lib-ptrace
 	$(MAKE) -f PS4.MK
 
-ps5:
+ps5: lib-ptrace
 	$(MAKE) -f PS5.MK
+
+# every build uses the newest lib-ptrace; without a connection it keeps the one it has
+lib-ptrace:
+	@git submodule update --init --remote deps/lib-ptrace || \
+	  echo "lib-ptrace couldn't be updated; building with the copy in deps/"
 
 clean:
 	rm -rf build output/betterlan-ps4.elf output/betterlan-ps5.elf
