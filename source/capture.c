@@ -150,7 +150,7 @@ void *discovery_thread(void *arg)
         usleep(50000);
         proxy_prebind_peers();
 
-        for (int i = 0; i < 19 && link_up; i++)
+        for (int i = 0; i < 19 && link_up && !auto_game_closed(); i++)
             usleep(100000);
     }
 

@@ -25,6 +25,7 @@ along with this program; see the file LICENSE. If not, see
 #define AUTO_GROUPS  16
 #define AUTO_PEERS   32
 #define AUTO_TTL     15
+#define AUTO_SETTLE  15
 #define AUTO_WATCHES 128
 #define AUTO_TITLE   10
 
@@ -69,6 +70,7 @@ int auto_proxy_port_ok(const uint8_t *mac, uint16_t port);
 uint32_t auto_peer_lan(const uint8_t *mac);
 void auto_receive(const uint8_t *f, int len);
 int auto_allowed(uint16_t port);
+int auto_game_closed(void);
 void auto_scan(void);
 void auto_update(void);
 void auto_close(void);

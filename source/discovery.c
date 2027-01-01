@@ -40,6 +40,11 @@ static unsigned auto_nquiet;
 
 static int auto_scan_failed;
 static unsigned auto_scan_gen;
+static int auto_scan_pid;
+
+// when the game's ports last changed, and whether they've stayed put for AUTO_SETTLE since
+static time_t auto_changed_at;
+static int auto_settled;
 
 static struct auto_endpoints auto_scanned;
 static char auto_scanned_owner[AUTO_PORTS][AUTO_TITLE];
@@ -109,6 +114,9 @@ static int auto_game_pid(int pid, char *title)
 static int auto_read_local(struct auto_endpoints *e, char owner[][AUTO_TITLE])
 {
     static uint8_t records[AUTO_SOCKETS * 160];
+
+    auto_scan_pid = 0;
+
     int n = sceNetGetSockInfo(-1, records, AUTO_SOCKETS, 7);
 
     if (n < 0 || n > AUTO_SOCKETS)
@@ -145,6 +153,7 @@ static int auto_read_local(struct auto_endpoints *e, char owner[][AUTO_TITLE])
         if (e->np > before)
         {
             memcpy(owner[e->np - 1], title, sizeof title);
+            auto_scan_pid = pid;
         }
     }
 
@@ -271,7 +280,7 @@ int auto_proxy_port_ok(const uint8_t *mac, uint16_t port)
 
     int ok = auto_has_port(&auto_local, port);
 
-    if (!ok && !auto_has_port(&auto_ever, port))
+    if (!ok && auto_settled && !auto_has_port(&auto_ever, port))
         for (unsigned i = 0; i < AUTO_PEERS; i++)
             if (auto_peers[i].seen && !memcmp(auto_peers[i].mac, mac, 6))
             {
@@ -499,6 +508,39 @@ static const char *auto_addrname(uint32_t addr, char *out, size_t len)
     return out;
 }
 
+// the groups to watch a port on that our game doesn't hold. a socket of ours on a port keeps the game
+// from getting it, so none until the game has all of its own, none for a port it has had before, and
+// only the groups of a peer that holds the port itself
+static void auto_port_groups(uint16_t p, time_t now, struct auto_endpoints *out)
+{
+    memset(out, 0, sizeof *out);
+    pthread_mutex_lock(&auto_lock);
+
+    if (auto_settled && !auto_has_port(&auto_ever, p))
+        for (unsigned i = 0; i < AUTO_PEERS; i++)
+            if (auto_peers[i].seen && now - auto_peers[i].seen <= AUTO_TTL && auto_has_port(&auto_peers[i].ep, p))
+                for (unsigned j = 0; j < auto_peers[i].ep.ng; j++)
+                    auto_group_add(out, auto_peers[i].ep.groups[j]);
+
+    pthread_mutex_unlock(&auto_lock);
+}
+
+static int auto_has_group(const struct auto_endpoints *e, uint32_t g)
+{
+    for (unsigned i = 0; i < e->ng; i++)
+        if (e->groups[i] == g)
+            return 1;
+
+    return 0;
+}
+
+// true once the game the last scan found is gone. it may be restarting, and can't have its ports back
+// until the next scan lets go of them
+int auto_game_closed(void)
+{
+    return auto_scan_pid > 0 && kill(auto_scan_pid, 0) != 0 && errno == ESRCH;
+}
+
 void auto_scan(void)
 {
     struct auto_endpoints e;
@@ -574,6 +616,22 @@ void auto_update(void)
     for (unsigned i = 0; i < auto_local.np; i++)
         if (!auto_has_port(&local, auto_local.ports[i]))
             auto_port_add(&gone, auto_local.ports[i]);
+
+    int moved = gone.np != 0;
+
+    for (unsigned i = 0; i < local.np; i++)
+        if (!auto_has_port(&auto_local, local.ports[i]))
+            moved = 1;
+
+    if (moved)
+        auto_changed_at = now;
+
+    auto_settled = local.np && now - auto_changed_at >= AUTO_SETTLE;
+
+    // no game, so none of ours may stay on a port the next one could want, stand-ins for peers included
+    if (!local.np)
+        for (unsigned i = 0; i < auto_wanted.np; i++)
+            auto_port_add(&gone, auto_wanted.ports[i]);
 
     for (unsigned i = 0; i < local.np; i++)
         auto_port_add(&auto_ever, local.ports[i]);
@@ -664,9 +722,17 @@ void auto_update(void)
     {
         uint32_t a = auto_watches[i].addr;
         int broadcast = a == htonl(INADDR_BROADCAST) || (a && a == primary_broadcast_be);
+        int keep = broadcast;
 
-        if (groups_changed || !auto_has_port(&wanted, auto_watches[i].port) ||
-            (broadcast && !auto_has_port(&local, auto_watches[i].port)))
+        if (!auto_has_port(&local, auto_watches[i].port))
+        {
+            struct auto_endpoints theirs;
+            auto_port_groups(auto_watches[i].port, now, &theirs);
+
+            keep = !broadcast && auto_has_group(&theirs, a);
+        }
+
+        if (groups_changed || !keep)
         {
             close(auto_watches[i].fd);
             auto_watches[i] = auto_watches[--auto_nwatch];
@@ -717,6 +783,7 @@ void auto_update(void)
 
         uint32_t addrs[AUTO_ADDRS];
         unsigned na = 0;
+        struct auto_endpoints theirs = {0};
 
         if (held)
         {
@@ -727,8 +794,12 @@ void auto_update(void)
         }
 
         if (!held)
-            for (unsigned j = 0; j < wanted.ng && na < AUTO_ADDRS; j++)
-                addrs[na++] = wanted.groups[j];
+        {
+            auto_port_groups(p, now, &theirs);
+
+            for (unsigned j = 0; j < theirs.ng && na < AUTO_ADDRS; j++)
+                addrs[na++] = theirs.groups[j];
+        }
 
         if (!na)
             continue;
@@ -750,7 +821,7 @@ void auto_update(void)
                 continue;
             }
 
-            int s = auto_open_capture(p, addrs[k], &wanted);
+            int s = auto_open_capture(p, addrs[k], &theirs);
 
             if (s < 0)
                 continue;
