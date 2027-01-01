@@ -125,6 +125,21 @@ static void direct_punch(const struct sockaddr_in *to, const uint8_t token[8], i
     (void)!sendto(direct_fd, p, sizeof p, MSG_DONTWAIT, (const struct sockaddr *)to, sizeof *to);
 }
 
+// true if that console has answered us over the home network
+int direct_on_lan(const uint8_t *mac)
+{
+    int yes = 0;
+
+    pthread_mutex_lock(&direct_lock);
+
+    for (int i = 0; i < DIRECT_PEERS && !yes; i++)
+        yes = direct_peers[i].state == PEER_UP && direct_peers[i].path_lan && !memcmp(direct_peers[i].mac, mac, 6);
+
+    pthread_mutex_unlock(&direct_lock);
+
+    return yes;
+}
+
 // decides if a peer's traffic goes direct or through the relay, whichever is faster
 static void direct_choose_locked(struct direct_peer *e)
 {

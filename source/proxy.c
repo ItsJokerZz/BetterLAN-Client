@@ -22,15 +22,27 @@ along with this program; see the file LICENSE. If not, see
 #include "net.h"
 #include "discovery.h"
 #include "arp.h"
+#include "direct.h"
 
 #define BL_ECHO_SLOTS 256
 #define BL_ECHO_SECS  2
+
+#define LAN_HEARD 30
+#define LAN_WAIT  10
 
 struct bl_echo
 {
     uint32_t hash;
     uint16_t port;
     time_t at;
+};
+
+// who we hear broadcasting on the home network, [0] broadcast and [1] multicast
+struct lan_talker
+{
+    uint32_t ip;
+    time_t heard[2];
+    time_t waiting[2];
 };
 
 struct udp_proxy proxies[MAX_PROXIES];
@@ -43,6 +55,9 @@ unsigned client_next = 0;
 static struct bl_echo bl_echoes[BL_ECHO_SLOTS];
 static unsigned bl_echo_next;
 static pthread_mutex_t bl_echo_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static struct lan_talker lan_talkers[AUTO_PEERS];
+static pthread_mutex_t lan_lock = PTHREAD_MUTEX_INITIALIZER;
 
 // finds or creates the local socket that stands in for a peer's ip:port
 static int proxy_get(uint32_t ip, uint16_t port, const uint8_t *mac)
@@ -185,7 +200,7 @@ static uint32_t bl_echo_hash(const uint8_t *p, int n)
     return h;
 }
 
-static void bl_echo_note(const uint8_t *p, int n, uint16_t port)
+void bl_echo_note(const uint8_t *p, int n, uint16_t port)
 {
     uint32_t h = bl_echo_hash(p, n);
     pthread_mutex_lock(&bl_echo_lock);
@@ -198,7 +213,7 @@ static void bl_echo_note(const uint8_t *p, int n, uint16_t port)
     pthread_mutex_unlock(&bl_echo_lock);
 }
 
-// true if this is a packet we just sent, so we don't capture our own echo
+// true if this is a packet we just sent or passed on, so we don't pass on our own echo
 int bl_echo_seen(const uint8_t *p, int n, uint16_t port)
 {
     uint32_t h = bl_echo_hash(p, n);
@@ -213,6 +228,84 @@ int bl_echo_seen(const uint8_t *p, int n, uint16_t port)
 
     pthread_mutex_unlock(&bl_echo_lock);
     return hit;
+}
+
+static struct lan_talker *lan_talker_locked(uint32_t ip)
+{
+    struct lan_talker *oldest = &lan_talkers[0];
+    time_t age = 0;
+
+    for (unsigned i = 0; i < AUTO_PEERS; i++)
+    {
+        struct lan_talker *t = &lan_talkers[i];
+        time_t last = 0;
+
+        if (t->ip == ip)
+            return t;
+
+        for (int k = 0; k < 2; k++)
+        {
+            if (t->heard[k] > last)
+                last = t->heard[k];
+
+            if (t->waiting[k] > last)
+                last = t->waiting[k];
+        }
+
+        if (!i || last < age)
+        {
+            oldest = t;
+            age = last;
+        }
+    }
+
+    memset(oldest, 0, sizeof *oldest);
+    oldest->ip = ip;
+
+    return oldest;
+}
+
+// notes a broadcast that reached us over the home network itself
+void lan_heard(uint32_t ip, int group)
+{
+    pthread_mutex_lock(&lan_lock);
+
+    struct lan_talker *t = lan_talker_locked(ip);
+
+    t->heard[!!group] = time(NULL);
+    t->waiting[!!group] = 0;
+
+    pthread_mutex_unlock(&lan_lock);
+}
+
+// true if our game gets this console's broadcasts from the home network already. handing it ours as well
+// shows that console twice in any game, and since ours go out on the network too, back to the console
+// they came from, which then finds itself. a console we share a network with but never hear (some routers
+// keep wireless clients apart) is passed on as usual after LAN_WAIT
+static int lan_carries(const uint8_t *mac, int group)
+{
+    uint32_t ip = auto_peer_lan(mac);
+
+    if (!ip || !direct_on_lan(mac))
+        return 0;
+
+    time_t now = time(NULL);
+    pthread_mutex_lock(&lan_lock);
+
+    struct lan_talker *t = lan_talker_locked(ip);
+    int k = !!group, yes = t->heard[k] && now - t->heard[k] <= LAN_HEARD;
+
+    if (!yes)
+    {
+        if (!t->waiting[k])
+            t->waiting[k] = now;
+
+        yes = now - t->waiting[k] < LAN_WAIT;
+    }
+
+    pthread_mutex_unlock(&lan_lock);
+
+    return yes;
 }
 
 void proxy_cleanup(void)
@@ -385,6 +478,29 @@ void tunnel_to_local(const uint8_t *fr, int flen)
         }
     }
 
+    uint32_t odst;
+    memcpy(&odst, ip + 16, 4);
+
+    int group = IN_MULTICAST(ntohl(odst));
+    int bcast = odst == htonl(INADDR_BROADCAST) || odst == primary_broadcast_be || odst == htonl(0x0a0dffffu);
+
+    if ((group || bcast) && lport == dport && lan_carries(fr + 6, group))
+    {
+        static int said;
+
+        if (!said)
+        {
+            char m[24];
+
+            said = 1;
+            dbg("[inj] %s is on this network: our game hears its broadcasts there, so they aren't repeated",
+                macstr(fr + 6, m));
+        }
+
+        auto_peer_active(fr + 6);
+        return;
+    }
+
     struct sockaddr_in to;
     bzero(&to, sizeof to);
     to.sin_family = AF_INET;
@@ -421,12 +537,6 @@ void tunnel_to_local(const uint8_t *fr, int flen)
 
     to.sin_port = htons(lport);
 
-    uint32_t odst;
-    memcpy(&odst, ip + 16, 4);
-
-    int group = IN_MULTICAST(ntohl(odst));
-    int bcast = odst == htonl(INADDR_BROADCAST) || odst == primary_broadcast_be || odst == htonl(0x0a0dffffu);
-
     pthread_mutex_lock(&proxy_lock);
 
     if (group)
@@ -459,10 +569,12 @@ void tunnel_to_local(const uint8_t *fr, int flen)
         struct in_addr ifa;
         ifa.s_addr = primary_ip_be;
 
-        unsigned char loop = 1;
+        // a multicast with no hops left reaches our game and stays off the network
+        unsigned char loop = 1, hops = 0;
 
         setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF, &ifa, sizeof ifa);
         setsockopt(fd, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, sizeof loop);
+        setsockopt(fd, IPPROTO_IP, IP_MULTICAST_TTL, &hops, sizeof hops);
     }
     else if (bcast)
     {

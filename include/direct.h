@@ -23,6 +23,7 @@ along with this program; see the file LICENSE. If not, see
 
 #define BL_CTL_DIRECT 9
 
+int direct_on_lan(const uint8_t *mac);
 int direct_send(const uint8_t *frame, int flen);
 void direct_control(const uint8_t *p, size_t n);
 void direct_announce(void);

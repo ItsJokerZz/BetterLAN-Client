@@ -268,7 +268,7 @@ void *capture_thread(void *arg)
                     static unsigned echoed;
 
                     if (echoed < 3)
-                        dbg("[cap] UDP %u: dropped an echo of our own injection (a peer shares "
+                        dbg("[cap] UDP %u: dropped an echo of a packet we already handled (a peer shares "
                             "this LAN)",
                             auto_watches[i].port);
 
@@ -279,6 +279,9 @@ void *capture_thread(void *arg)
                 if (from.sin_addr.s_addr != primary_ip_be && from.sin_addr.s_addr != seg_self_be)
                 {
                     static unsigned shown;
+
+                    if (IN_MULTICAST(ntohl(dst)) || dst == htonl(INADDR_BROADCAST) || dst == primary_broadcast_be)
+                        lan_heard(from.sin_addr.s_addr, IN_MULTICAST(ntohl(dst)));
 
                     if (shown < 6)
                     {
@@ -298,6 +301,7 @@ void *capture_thread(void *arg)
                     dst != htonl(0x0a0dffffu))
                     continue;
 
+                bl_echo_note(buf, (int)n, auto_watches[i].port);
                 capture_to_tunnel(auto_watches[i].port, ntohs(from.sin_port), dst, NULL, buf, (int)n);
             }
         }
