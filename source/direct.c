@@ -147,6 +147,48 @@ static void direct_choose_locked(struct direct_peer *e)
             e->relay_ms);
 }
 
+// how much a frame says two consoles are playing together, which is what the relay makes lobbies from:
+// nothing for what goes to any console in sight (CoD-x greetings and pings, server queries), double for
+// the reports only members of a CoD-x lobby get. the relay has the same rule (Server/source/main.c)
+static unsigned frame_weight(const uint8_t *f, int flen)
+{
+    static const char *const seeing[] = {"codxhello", "codxparty",    "LMgetinfo", "getinfo",
+                                         "getInfo",   "infoResponse", "getstatus", "statusResponse"};
+    static const uint8_t mark[4] = {0xff, 0xff, 0xff, 0xff};
+
+    if (flen < 42 || f[12] != 0x08 || f[13] != 0x00 || (f[14] >> 4) != 4 || f[23] != 17)
+        return 1;
+
+    int ihl = (f[14] & 0x0f) * 4;
+
+    if (ihl < 20 || flen < 14 + ihl + 8)
+        return 1;
+
+    const uint8_t *t = f + 14 + ihl + 8;
+    int n = ((t[-4] << 8) | t[-3]) - 8;
+
+    if (n < 0 || 14 + ihl + 8 + n > flen)
+        return 1;
+
+    // Black Ops III puts one byte of its own before the mark
+    int skip = n >= 4 && !memcmp(t, mark, 4) ? 4 : n >= 5 && !memcmp(t + 1, mark, 4) ? 5 : 0;
+
+    if (!skip)
+        return 1;
+
+    t += skip;
+    n -= skip;
+
+    if (n >= 9 && !memcmp(t, "codxlobby", 9))
+        return n > 9 && (t[9] == 1 || t[9] == 2) ? 2 : 0;
+
+    for (size_t i = 0; i < sizeof seeing / sizeof *seeing; i++)
+        if ((size_t)n >= strlen(seeing[i]) && !memcmp(t, seeing[i], strlen(seeing[i])))
+            return 0;
+
+    return 1;
+}
+
 int direct_send(const uint8_t *frame, int flen)
 {
     if (direct_fd < 0 || (frame[0] & 1) || flen > MAX_FRAME)
@@ -164,7 +206,7 @@ int direct_send(const uint8_t *frame, int flen)
         if (p->state == PEER_UP && !p->via_relay && !memcmp(p->mac, frame, 6))
         {
             to = p->path;
-            p->out_frames++;
+            p->out_frames += frame_weight(frame, flen);
 
             found = 1;
             break;
