@@ -47,11 +47,11 @@ These are the only notifications it shows:
 
 ## Games that want PSN for LAN
 
-Some games (Minecraft and others) won't open their LAN or System Link menu unless the console is signed in to PSN. When a game starts and the console isn't signed in, BetterLAN patches that game's PSN checks (`sceNpGetState`, `sceNpIsPlusMember`, `sceNpGetAccountIdA` and the rest of the list in `include/nphook_list.h`) so they answer as a signed-in console with your local user name.
+Some games (Minecraft and others) won't open their LAN or System Link menu unless the console is signed in to PSN. When a game starts, BetterLAN patches that game's PSN checks (`sceNpGetState`, `sceNpIsPlusMember`, `sceNpGetAccountIdA` and the rest of the list in `include/nphook_list.h`) so they answer as a signed-in console with your local user name.
 
 There's no plugin or `.sprx`, and nothing is written to the console. BetterLAN attaches to the game with [lib-ptrace](https://github.com/ps-payload-dev/lib-ptrace), maps a small hook image built from `nphook/` into it with [nineS](https://github.com/ps-payload-dev/NineS) and [elfldr](https://github.com/ps-payload-dev/elfldr-nxg), and points the start of each check at the hook. The image has no imports and starts no thread, so it only runs when the game makes one of those calls. The patches are in the game's own copy of the library and go away when the game closes.
 
-- On PS4, games are left alone if the console really is signed in to PSN. A PS5 can't tell, so its games are always patched.
+- Every game is patched, even if the console really is signed in to PSN. BetterLAN can't check, because loading the console's own PSN library to ask gets it stopped by the system.
 - To turn this off, create `/data/BetterLAN/nphook.off`.
 - `[np]` lines in the log show what was patched, and every 30 seconds which checks the game has made. `status` on the control port shows it too.
 

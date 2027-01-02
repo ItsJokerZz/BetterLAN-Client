@@ -308,7 +308,11 @@ void bl_end_older_instances(void)
             continue;
 
         if (kill(ki->ki_pid, SIGKILL) == 0)
+        {
+            // a copy the kernel has stopped only dies once it's continued, and it holds on to its ports until then
+            kill(ki->ki_pid, SIGCONT);
             dbg("[boot] ended an older %s, pid %d", BL_PROCESS_NAME, (int)ki->ki_pid);
+        }
         else
             dbg("[boot] could not end older %s pid %d, errno=%d", BL_PROCESS_NAME, (int)ki->ki_pid, errno);
     }

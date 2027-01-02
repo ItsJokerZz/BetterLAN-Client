@@ -31,7 +31,6 @@ along with this program; see the file LICENSE. If not, see
 #include "process.h"
 
 #define NPH_MODULE      "libSceNpManager.sprx"
-#define NPH_MODULE_PATH "/system/common/lib/" NPH_MODULE
 #define NPH_STUB_LEN    14
 #define NPH_PAGE        0x4000ul
 #define NPH_HITS_SEC    30
@@ -126,48 +125,6 @@ static int nph_image_ok(void)
             return ph[i].p_vaddr == 0;
 
     return 0;
-}
-
-// asks the console's own NP state from this process; -1 when it can't tell
-// a PS5 payload can't: sceNpGetState hits an unresolved import there and the kernel stops BetterLAN
-static int nph_console_signed_in(int32_t user)
-{
-#if BL_PLATFORM == 5
-    (void)user;
-
-    return -1;
-#else
-    typedef int32_t (*get_state_t)(int32_t, int32_t *);
-    static get_state_t get_state;
-    static int tried;
-
-    if (!tried)
-    {
-        tried = 1;
-
-        void *addr = NULL;
-        int h = sceKernelLoadStartModule(NPH_MODULE_PATH, 0, NULL, 0, NULL, NULL);
-
-        if (h >= 0 && sceKernelDlsym(h, "sceNpGetState", &addr) == 0 && addr)
-            get_state = (get_state_t)addr;
-        else
-            dbg("[np] can't ask the console for its PSN state (load=%#x); patching every game", (unsigned)h);
-    }
-
-    if (!get_state || user < 0)
-        return -1;
-
-    int32_t state = -1;
-    int32_t rc = get_state(user, &state);
-
-    if (rc < 0)
-    {
-        dbg("[np] sceNpGetState(%#x) failed %#x; treating the console as signed out", (unsigned)user, (unsigned)rc);
-        return -1;
-    }
-
-    return state == 2;
-#endif
 }
 
 static uint64_t nph_account_id(const char *name, int32_t user)
@@ -531,19 +488,8 @@ void *nphook_thread(void *arg)
             continue;
         }
 
-        char name[NPH_NAME_SIZE + 1];
-        int32_t user = -1;
-
-        bl_np_identity(name, sizeof name, &user);
-
-        if (nph_console_signed_in(user) == 1)
-        {
-            dbg("[np] this console is signed in to PSN; leaving %s's PSN checks alone", g.title);
-            nph_set_state("%s: signed in, not patched", g.title);
-            done = pid;
-            continue;
-        }
-
+        // every game gets patched, even on a console that's signed in to PSN. finding out would mean loading the
+        // console's own libSceNpManager into BetterLAN, and the kernel stops BetterLAN for that
         enum nph_result result = nph_inject(&g);
 
         if (result == NPH_WAIT)
