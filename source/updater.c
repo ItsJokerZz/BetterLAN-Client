@@ -57,6 +57,7 @@ static uint8_t *update_image;
 static size_t update_size;
 static time_t update_retry_at;
 static int update_connect_err;
+static int update_save_err;
 static uint8_t update_prev[sizeof update_state];
 static uint8_t update_told[16];
 static int update_last_note = -1;
@@ -107,24 +108,42 @@ static long long update_build_time(const uint8_t *s)
     return t;
 }
 
+static int update_write(const char *path, int flags, const uint8_t *state)
+{
+    int fd = open(path, O_WRONLY | flags, 0600);
+
+    if (fd < 0)
+    {
+        if (!update_save_err)
+            update_save_err = errno;
+
+        return -1;
+    }
+
+    int ok = write(fd, state, sizeof update_state) == sizeof update_state && fsync(fd) == 0;
+
+    if (!ok && !update_save_err)
+        update_save_err = errno;
+
+    close(fd);
+
+    return ok ? 0 : -1;
+}
+
 static int update_save(uint8_t result)
 {
     uint8_t state[sizeof update_state];
     memcpy(state, update_state, sizeof state);
     state[16] = result;
+    update_save_err = 0;
 
-    int fd = open(UPDATE_STATE ".tmp", O_WRONLY | O_CREAT | O_TRUNC, 0600);
-
-    if (fd < 0)
-        return -1;
-
-    int ok = write(fd, state, sizeof state) == sizeof state && fsync(fd) == 0;
-    close(fd);
-
-    if (!ok || rename(UPDATE_STATE ".tmp", UPDATE_STATE) < 0)
+    if (update_write(UPDATE_STATE ".tmp", O_CREAT | O_TRUNC, state) || rename(UPDATE_STATE ".tmp", UPDATE_STATE) < 0)
     {
         unlink(UPDATE_STATE ".tmp");
-        return -1;
+
+        // a full drive has no room for a new file, but the one already there can be written over
+        if (update_write(UPDATE_STATE, 0, state))
+            return -1;
     }
 
     memcpy(update_state, state, sizeof state);
@@ -640,6 +659,18 @@ static int update_check(void)
     if (update_retry_at && mono.tv_sec < update_retry_at)
     {
         update_note(5, "a newer build is waiting; holding off after the last failed try");
+        return 0;
+    }
+
+    // without this record the update can't be installed, so don't download it just to throw it away
+    if (update_save(update_state[16]))
+    {
+        int full = update_save_err == ENOSPC;
+
+        update_note(7, full ? "the drive is full; not downloading the update" : "cannot write to " BL_DATA_DIR);
+        update_failed(m + 40, full ? "this console's drive is full. Free up some space and it will update by itself"
+                                   : "cannot save to " BL_DATA_DIR);
+
         return 0;
     }
 
