@@ -28,8 +28,8 @@ along with this program; see the file LICENSE. If not, see
 #define BL_HAVE_KERNEL_RW 1
 #elif defined(__ORBIS__)
 #define BL_PLATFORM             4
-int32_t sceKernelDebugOutText(int32_t, const char *, ...);
-#define BL_LOG_SINK(line, size) sceKernelDebugOutText(0, "%s", line)
+int32_t sceKernelDebugOutText(int32_t, const char *);
+#define BL_LOG_SINK(line, size) log_to_kernel(line, size)
 #include <ps4/kernel.h>
 #define BL_HAVE_KERNEL_RW 1
 #else

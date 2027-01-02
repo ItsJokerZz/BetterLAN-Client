@@ -40,6 +40,10 @@ extern int n_logc;
 extern struct timespec log_started;
 extern pthread_mutex_t log_lock;
 
+#if defined(__ORBIS__)
+void log_to_kernel(const char *text, size_t size);
+#endif
+
 void log_flush(void);
 void log_close(void);
 void log_init(void);

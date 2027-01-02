@@ -41,6 +41,37 @@ static pthread_mutex_t log_qlock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t log_wake = PTHREAD_COND_INITIALIZER;
 static int log_closing;
 
+#if defined(__ORBIS__)
+#define KLOG_LINE 560
+
+// the kernel log prints its text as it stands, without formatting, and stops only at a zero byte
+void log_to_kernel(const char *text, size_t size)
+{
+    static const char name[] = "[BetterLAN] ";
+    const size_t room = KLOG_LINE - sizeof name - 1;
+    char line[KLOG_LINE];
+
+    while (size)
+    {
+        const char *end = (const char *)memchr(text, '\n', size);
+        size_t len = end ? (size_t)(end - text) : size;
+        size_t take = len > room ? room : len;
+
+        if (take)
+        {
+            snprintf(line, sizeof line, "%s%.*s\n", name, (int)take, text);
+            sceKernelDebugOutText(0, line);
+        }
+
+        if (take == len && end)
+            take++;
+
+        text += take;
+        size -= take;
+    }
+}
+#endif
+
 static void log_emit_locked(const char *text, size_t size)
 {
     if (log_fd >= 0)
