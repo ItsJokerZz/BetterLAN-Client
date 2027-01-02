@@ -23,6 +23,7 @@ along with this program; see the file LICENSE. If not, see
 #include "discovery.h"
 #include "arp.h"
 #include "direct.h"
+#include "homenet.h"
 
 #define BL_ECHO_SLOTS 256
 #define BL_ECHO_SECS  2
@@ -55,6 +56,17 @@ unsigned client_next = 0;
 static struct bl_echo bl_echoes[BL_ECHO_SLOTS];
 static unsigned bl_echo_next;
 static pthread_mutex_t bl_echo_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// which address our game knows a console by, kept for as long as we stand in for it
+struct known_as
+{
+    uint8_t mac[6];
+    uint32_t lan;
+    int at_home;
+};
+
+static struct known_as known[AUTO_PEERS];
+static unsigned known_next;
 
 static struct lan_talker lan_talkers[AUTO_PEERS];
 static pthread_mutex_t lan_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -308,6 +320,77 @@ static int lan_carries(const uint8_t *mac, int group)
     return yes;
 }
 
+int proxy_stands_in(uint32_t ip)
+{
+    int yes = 0;
+
+    pthread_mutex_lock(&proxy_lock);
+
+    for (int i = 0; i < n_proxies && !yes; i++)
+        yes = proxies[i].ip == ip;
+
+    pthread_mutex_unlock(&proxy_lock);
+
+    return yes;
+}
+
+// whether our game knows this console by its home address, the one games tell each other to join.
+// 0 means by its 10.13 address, -1 that we can't tell yet. the answer may not change while we stand in
+// for the console, or a match with it would break off
+static int proxy_at_home(const uint8_t *mac, uint32_t lan)
+{
+    if (!lan || lan == primary_ip_be || lan == seg_self_be)
+        return 0;
+
+    int busy = 0, taken = 0, at_home = -1;
+
+    pthread_mutex_lock(&proxy_lock);
+
+    for (int i = 0; i < n_proxies; i++)
+        if (!memcmp(proxies[i].mac, mac, 6))
+            busy = 1;
+        else if (proxies[i].ip == lan)
+            taken = 1;
+
+    for (unsigned i = 0; i < AUTO_PEERS && busy; i++)
+        if (known[i].lan == lan && !memcmp(known[i].mac, mac, 6))
+            at_home = known[i].at_home;
+
+    pthread_mutex_unlock(&proxy_lock);
+
+    // another player has the same address and came first
+    if (taken)
+        at_home = 0;
+    else if (at_home >= 0)
+        return at_home;
+    else if (!home_range(lan))
+        at_home = 1;
+    else
+        at_home = direct_on_lan(mac) ? 0 : home_unused(lan);
+
+    if (at_home < 0)
+        return -1;
+
+    pthread_mutex_lock(&proxy_lock);
+
+    struct known_as *k = NULL;
+
+    for (unsigned i = 0; i < AUTO_PEERS && !k; i++)
+        if (known[i].lan && !memcmp(known[i].mac, mac, 6))
+            k = &known[i];
+
+    if (!k)
+        k = &known[known_next++ % AUTO_PEERS];
+
+    memcpy(k->mac, mac, 6);
+    k->lan = lan;
+    k->at_home = at_home;
+
+    pthread_mutex_unlock(&proxy_lock);
+
+    return at_home;
+}
+
 void proxy_cleanup(void)
 {
     pthread_mutex_lock(&proxy_lock);
@@ -461,7 +544,26 @@ void tunnel_to_local(const uint8_t *fr, int flen)
 
     const uint8_t *pl = udp + 8;
 
-    uint16_t lport = auto_translate_port(fr + 6, (uint16_t)dport);
+    // the address our game last used to reach this console from that port, if it has. such a port is
+    // ours even when the game only just opened it and the next scan hasn't found it yet
+    uint32_t asked = 0;
+
+    pthread_mutex_lock(&proxy_lock);
+
+    for (unsigned k = 0; k < 256; k++)
+    {
+        int j = (int)((client_next - 1 - k) % 256);
+
+        if (clients[j].ip && clients[j].port == dport && clients[j].proxy >= 0 && clients[j].proxy < n_proxies &&
+            !memcmp(proxies[clients[j].proxy].mac, fr + 6, 6))
+        {
+            asked = proxies[clients[j].proxy].ip;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&proxy_lock);
+
+    uint16_t lport = asked ? (uint16_t)dport : auto_translate_port(fr + 6, (uint16_t)dport);
 
     if (!lport)
         return;
@@ -477,6 +579,10 @@ void tunnel_to_local(const uint8_t *fr, int flen)
             dbg("[inj] peer game is on UDP %d, ours on %u: delivering there", dport, lport);
         }
     }
+
+    // it's talking to our game, which makes it active before proxy_get() asks. games often search and
+    // join from a port picked at random, and waiting for a first delivery would refuse that one forever
+    auto_peer_active(fr + 6);
 
     uint32_t odst;
     memcpy(&odst, ip + 16, 4);
@@ -497,7 +603,6 @@ void tunnel_to_local(const uint8_t *fr, int flen)
                 macstr(fr + 6, m));
         }
 
-        auto_peer_active(fr + 6);
         return;
     }
 
@@ -509,31 +614,46 @@ void tunnel_to_local(const uint8_t *fr, int flen)
 
     uint32_t peer = htonl(0x0a0d0000u | seg_host_from_mac(fr + 6));
 
-    uint32_t lan = auto_peer_lan(fr + 6);
-
-    if (lan && lan != primary_ip_be && lan != seg_self_be &&
-        !(primary_mask_be && (lan & primary_mask_be) == (primary_ip_be & primary_mask_be)))
-        peer = lan;
-
-    pthread_mutex_lock(&proxy_lock);
-
-    for (unsigned k = 0; k < 256; k++)
+    if (asked)
+        peer = asked;
+    else
     {
-        int j = (int)((client_next - 1 - k) % 256);
+        uint32_t lan = auto_peer_lan(fr + 6);
+        int at_home = proxy_at_home(fr + 6, lan);
 
-        if (clients[j].ip && clients[j].port == dport && clients[j].proxy >= 0 && clients[j].proxy < n_proxies &&
-            !memcmp(proxies[clients[j].proxy].mac, fr + 6, 6))
-        {
-            peer = proxies[clients[j].proxy].ip;
-            break;
-        }
+        // showing it at one address now and another in a few seconds would look like two consoles
+        if (at_home < 0)
+            return;
+
+        if (at_home)
+            peer = lan;
     }
-    pthread_mutex_unlock(&proxy_lock);
 
-    int pi = proxy_get(peer, (uint16_t)((udp[0] << 8) | udp[1]), fr + 6);
+    uint16_t sport = (uint16_t)((udp[0] << 8) | udp[1]);
+    int pi = proxy_get(peer, sport, fr + 6);
 
     if (pi < 0)
+    {
+        static uint16_t said[32];
+        static unsigned nsaid;
+        unsigned n = nsaid;
+
+        for (unsigned k = 0; k < n; k++)
+            if (said[k] == sport)
+                return;
+
+        if (n < sizeof said / sizeof said[0])
+        {
+            char m[24];
+
+            said[n] = sport;
+            nsaid = n + 1;
+            dbg("[inj] not delivered: %s sent from UDP %u to %d, and we can't stand in for that port yet",
+                macstr(fr + 6, m), sport, dport);
+        }
+
         return;
+    }
 
     to.sin_port = htons(lport);
 
@@ -585,7 +705,6 @@ void tunnel_to_local(const uint8_t *fr, int flen)
     if (sendto(fd, pl, (size_t)plen, 0, (struct sockaddr *)&to, sizeof to) == plen)
     {
         stat_inj++;
-        auto_peer_active(fr + 6);
         bl_echo_note(pl, plen, (uint16_t)dport);
 
         if (stat_inj <= 10)
@@ -685,26 +804,8 @@ void proxy_prebind_peers(void)
 
         uint32_t lan = want[i].lan_ip;
 
-        if (!lan || lan == primary_ip_be || lan == seg_self_be)
+        if (proxy_at_home(want[i].mac, lan) != 1)
             continue;
-
-        if (primary_mask_be && (lan & primary_mask_be) == (primary_ip_be & primary_mask_be))
-        {
-            static int said;
-
-            if (!said)
-            {
-                said = 1;
-
-                char a[INET_ADDRSTRLEN];
-                inet_ntop(AF_INET, &lan, a, sizeof a);
-                dbg("[proxy] peer address %s is on this console's own subnet; not aliased, the "
-                    "two networks overlap",
-                    a);
-            }
-
-            continue;
-        }
 
         for (unsigned j = 0; j < want[i].np; j++)
         {

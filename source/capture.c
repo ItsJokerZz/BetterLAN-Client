@@ -19,6 +19,7 @@ along with this program; see the file LICENSE. If not, see
 #include "betterlan.h"
 #include "capture.h"
 #include "proxy.h"
+#include "homenet.h"
 #include "log.h"
 #include "net.h"
 #include "discovery.h"
@@ -151,7 +152,12 @@ void *discovery_thread(void *arg)
         proxy_prebind_peers();
 
         for (int i = 0; i < 19 && link_up && !auto_game_closed(); i++)
+        {
+            if (i % 10 == 0)
+                home_check();
+
             usleep(100000);
+        }
     }
 
     return NULL;
