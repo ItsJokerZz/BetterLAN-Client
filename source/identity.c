@@ -31,6 +31,8 @@ along with this program; see the file LICENSE. If not, see
 
 #define BL_CTL_ABOUT   12
 #define BL_ABOUT_PORTS 16
+#define BL_USER_NAME   16
+#define BL_USERS_LEN   (BL_MAX_LOGIN_USERS * (5 + BL_USER_NAME))
 
 struct bl_app
 {
@@ -50,7 +52,8 @@ enum
     ABOUT_NAT = 9,
     ABOUT_NET = 10,
     ABOUT_GW = 11,
-    ABOUT_APP_VER = 12
+    ABOUT_APP_VER = 12,
+    ABOUT_USERS = 13
 };
 
 static char bl_app_ver[BL_VER_MAX];
@@ -704,10 +707,53 @@ static int bl_app_info(const char *id, struct bl_app *app)
     return 0;
 }
 
+// everyone signed in, whoever is playing first. each is a 4 byte user id, the name's length and the name.
+// the id stays the same when somebody renames, so the relay can tell a new name from a new person
+static int bl_put_users(uint8_t *out, size_t *len)
+{
+    struct bl_login_users list;
+    int first = -1;
+
+    *len = 0;
+
+    for (int i = 0; i < BL_MAX_LOGIN_USERS; i++)
+        list.user_id[i] = -1;
+
+    if (sceUserServiceGetLoginUserIdList(&list) < 0)
+        return 0;
+
+    if ((sceUserServiceGetForegroundUser(&first) < 0 || first < 0) && sceUserServiceGetInitialUser(&first) < 0)
+        first = -1;
+
+    for (int rest = 0; rest < 2; rest++)
+        for (int i = 0; i < BL_MAX_LOGIN_USERS; i++)
+        {
+            int id = list.user_id[i];
+            char name[BL_USER_NAME + 1];
+
+            if (id < 0 || (id != first) != rest || !bl_name_of(id, name, sizeof name))
+                continue;
+
+            size_t nl = strlen(name);
+
+            out[(*len)++] = (uint8_t)(id >> 24);
+            out[(*len)++] = (uint8_t)(id >> 16);
+            out[(*len)++] = (uint8_t)(id >> 8);
+            out[(*len)++] = (uint8_t)id;
+            out[(*len)++] = (uint8_t)nl;
+            memcpy(out + *len, name, nl);
+
+            *len += nl;
+        }
+
+    return 1;
+}
+
 static void send_about(void)
 {
     static const char build[] = __DATE__ " " __TIME__;
-    uint8_t p[2 + 2 + sizeof build + 3 + 2 + 2 * BL_ABOUT_PORTS + 2 + IFNAMSIZ + 6 + 6 + 10 + 6 + 2 + BL_NET_LEN + 8 + 2 + BL_VER_MAX] =
+    uint8_t p[2 + 2 + sizeof build + 3 + 2 + 2 * BL_ABOUT_PORTS + 2 + IFNAMSIZ + 6 + 6 + 10 + 6 + 2 + BL_NET_LEN + 8 + 2 + BL_VER_MAX +
+              2 + BL_USERS_LEN] =
         {0, BL_CTL_ABOUT};
     size_t n = 2;
 
@@ -799,6 +845,16 @@ static void send_about(void)
         p[n++] = 2;
         p[n++] = nat_type;
         p[n++] = nat_status;
+    }
+
+    size_t ul;
+
+    if (bl_put_users(p + n + 2, &ul))
+    {
+        p[n++] = ABOUT_USERS;
+        p[n++] = (uint8_t)ul;
+
+        n += ul;
     }
 
     pthread_mutex_lock(&tx_lock);

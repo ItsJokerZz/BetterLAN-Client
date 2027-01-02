@@ -71,7 +71,7 @@ The relay address is `RELAY_HOST` in `include/betterlan.h`. If you build for you
 
 ## What gets sent to the relay
 
-Your console type, MAC, local IP, firmware, PSN name, the game you're playing, NAT type, Wi-Fi or wired and signal strength, and ping to your router. That's what makes lobbies, the dashboard and the connection tips work. Logs are only sent if the relay asks while troubleshooting.
+Your console type, MAC, local IP, firmware, the name and local user number of everyone signed in, the game you're playing, NAT type, Wi-Fi or wired and signal strength, and ping to your router. That's what makes lobbies, the dashboard and the connection tips work. Logs are only sent if the relay asks while troubleshooting.
 
 ## Debugging
 
